@@ -1,0 +1,5 @@
+providers.json
+*.log
+*.tmp
+.env
+node_modules/
