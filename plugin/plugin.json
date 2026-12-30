@@ -1,0 +1,12 @@
+{
+  "name": "local-ai-hub",
+  "displayName": "Local AI Hub",
+  "version": "1.0.0",
+  "description": "Manage all AI providers (add, remove, toggle, test, optional API keys) in one unified local hub and auto-sync to Antigravity.",
+  "logo": "assets/logo.svg",
+  "mcpConfig": "./mcp_config.json",
+  "suggestedPrompts": [
+    "Open Local AI Hub",
+    "Add a new provider to Local AI Hub"
+  ]
+}

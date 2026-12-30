@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Local AI Hub — Provider Manager</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3fb950;
+      --blue: #58a6ff;
+      --danger: #f85149;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    .wrap { max-width: 920px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+    h1 { margin: 0; font-size: 22px; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 10px;
+    }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    input {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+    }
+    button {
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #21262d;
+      color: var(--text);
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    button.primary { background: #238636; border-color: #2ea043; }
+    button.blue { background: #1f6feb; border-color: #388bfd; }
+    button.danger { color: var(--danger); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .provider {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 12px 0;
+      border-top: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .provider:first-child { border-top: none; padding-top: 0; }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      margin-left: 6px;
+    }
+    .badge.on { color: var(--accent); border-color: rgba(63,185,80,0.4); }
+    .models { font-size: 12px; color: var(--muted); margin-top: 6px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    #status { font-size: 13px; color: var(--blue); min-height: 20px; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Local AI Hub</h1>
+        <div class="sub">Unified OpenAI Endpoint: <code>http://127.0.0.1:24210/v1</code> (No API Key Required)</div>
+      </div>
+      <div class="actions">
+        <button onclick="loadAll()">Refresh</button>
+        <button class="blue" onclick="syncAntigravity()">Sync to Antigravity</button>
+      </div>
+    </header>
+
+    <div id="status"></div>
+
+    <div class="card">
+      <h3 style="margin-top:0">Add / Update Provider</h3>
+      <div class="grid">
+        <div>
+          <label>Provider ID (e.g. ollama, groq, lmstudio)</label>
+          <input id="pid" placeholder="ollama" />
+        </div>
+        <div>
+          <label>Display Name</label>
+          <input id="pname" placeholder="Local Ollama" />
+        </div>
+        <div>
+          <label>Base URL (OpenAI-compatible /v1)</label>
+          <input id="purl" placeholder="http://127.0.0.1:11434/v1" />
+        </div>
+        <div>
+          <label>API Key (Optional — leave blank for local)</label>
+          <input id="pkey" type="password" placeholder="Optional" />
+        </div>
+      </div>
+      <div style="margin-top:10px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+        <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer">
+          <input id="pfree" type="checkbox" checked style="width:auto" />
+          <span>Mark as <strong>FREE</strong> (adds <code>free/</code> prefix in Model Picker)</span>
+        </label>
+        <button class="primary" onclick="saveProvider()">Save &amp; Test Provider</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0">Configured Providers</h3>
+      <div id="list">Loading...</div>
+    </div>
+  </div>
+
+  <script>
+    const USE_HTTP = (location.protocol === 'http:' || location.protocol === 'https:');
+    const API_BASE = (location.protocol === 'http:' && location.port === '24210') ? '' : 'http://127.0.0.1:24210';
+
+    let rpcSeq = 100;
+    const pendingRpc = new Map();
+    if (!USE_HTTP) {
+      window.addEventListener('message', (ev) => {
+        const msg = ev.data;
+        if (msg && msg.id && pendingRpc.has(msg.id)) {
+          const { resolve, reject } = pendingRpc.get(msg.id);
+          pendingRpc.delete(msg.id);
+          if (msg.error) reject(new Error(msg.error.message || 'RPC error'));
+          else resolve(msg.result);
+        }
+      });
+    }
+
+    async function callApi(path, method = 'GET', bodyObj = undefined) {
+      if (USE_HTTP) {
+        const opts = { method, headers: { 'Content-Type': 'application/json' } };
+        if (method !== 'GET' && bodyObj !== undefined) opts.body = JSON.stringify(bodyObj);
+        const res = await fetch(API_BASE + path, opts);
+        const data = await res.json();
+        return { ok: res.ok, data };
+      }
+      const id = ++rpcSeq;
+      const result = await new Promise((resolve, reject) => {
+        pendingRpc.set(id, { resolve, reject });
+        window.parent.postMessage({
+          jsonrpc: '2.0',
+          id,
+          method: 'tools/call',
+          params: { name: 'hub_api_proxy', arguments: { method, path, body: bodyObj } }
+        }, '*');
+        setTimeout(() => {
+          if (pendingRpc.has(id)) {
+            pendingRpc.delete(id);
+            reject(new Error('Request timed out'));
+          }
+        }, 30000);
+      });
+      const text = result?.content?.[0]?.text || '{}';
+      return { ok: !result?.isError, data: JSON.parse(text) };
+    }
+
+    function setStatus(msg, isError = false) {
+      const el = document.getElementById('status');
+      el.style.color = isError ? '#f85149' : '#58a6ff';
+      el.textContent = msg;
+    }
+
+    async function loadAll() {
+      try {
+        const { data } = await callApi('/api/providers', 'GET');
+        const list = document.getElementById('list');
+        if (!data.providers || data.providers.length === 0) {
+          list.innerHTML = '<div style="color:#8b949e">No providers added yet.</div>';
+          return;
+        }
+        list.innerHTML = data.providers.map(p => `
+        <div class="provider">
+          <div>
+            <strong>${p.name}</strong> <code>(${p.id})</code>
+            ${p.isFree ? '<span class="badge on">FREE</span>' : ''}
+            <span class="badge ${p.enabled ? 'on' : ''}">${p.enabled ? 'Enabled' : 'Disabled'}</span>
+            <span class="badge">${p.hasApiKey ? 'Key Set' : 'No Key'}</span>
+            <div class="sub">${p.baseUrl}</div>
+            <div class="models">Models (${p.models.length}): ${p.models.slice(0, 12).map(m => p.isFree ? 'free/' + p.id + '/' + m : p.id + '/' + m).join(', ')}${p.models.length > 12 ? '...' : ''}</div>
+          </div>
+          <div class="actions">
+            <button onclick="testProvider('${p.id}')">Test &amp; Fetch Models</button>
+            <button onclick="toggleFree('${p.id}', ${!p.isFree})">${p.isFree ? 'Unmark Free' : 'Mark Free'}</button>
+            <button onclick="toggleProvider('${p.id}', ${!p.enabled})">${p.enabled ? 'Disable' : 'Enable'}</button>
+            <button class="danger" onclick="deleteProvider('${p.id}')">Remove</button>
+          </div>
+        </div>
+      `).join('');
+      } catch (err) {
+        setStatus('Failed to load providers: ' + err.message, true);
+      }
+    }
+
+    async function saveProvider() {
+      const id = document.getElementById('pid').value.trim();
+      const name = document.getElementById('pname').value.trim() || id;
+      const baseUrl = document.getElementById('purl').value.trim();
+      const apiKey = document.getElementById('pkey').value;
+      const isFree = document.getElementById('pfree').checked;
+      if (!id || !baseUrl) {
+        setStatus('Provider ID and Base URL are required.', true);
+        return;
+      }
+      setStatus('Saving provider...');
+      const { ok, data } = await callApi('/api/provider-save', 'POST', { id, name, baseUrl, apiKey, isFree, enabled: true });
+      if (!ok) {
+        setStatus(data.error || 'Failed to save provider.', true);
+        return;
+      }
+      document.getElementById('pkey').value = '';
+      await testProvider(data.provider.id);
+    }
+
+    async function testProvider(id) {
+      setStatus(`Testing ${id}...`);
+      const { ok, data } = await callApi('/api/provider-test', 'POST', { id });
+      if (ok && data.ok) {
+        setStatus(`${id}: OK (${data.models.length} models found & synced).`);
+      } else {
+        setStatus(`${id} test failed: ${data.error || 'Unreachable'}`, true);
+      }
+      await loadAll();
+    }
+
+    async function toggleProvider(id, enabled) {
+      await callApi('/api/provider-toggle', 'POST', { id, enabled });
+      await loadAll();
+    }
+
+    async function toggleFree(id, isFree) {
+      await callApi('/api/provider-toggle', 'POST', { id, isFree });
+      await loadAll();
+    }
+
+    async function deleteProvider(id) {
+      await callApi('/api/provider-delete', 'POST', { id });
+      setStatus(`Removed ${id}.`);
+      await loadAll();
+    }
+
+    async function syncAntigravity() {
+      setStatus('Syncing models to Antigravity via agy-byom...');
+      const { ok, data } = await callApi('/api/sync-antigravity', 'POST', {});
+      if (ok && data.ok) {
+        setStatus('Synced to Antigravity! Refresh Model Picker or reopen Antigravity.');
+      } else {
+        setStatus(`Sync failed: ${data.error || 'Unknown error'}`, true);
+      }
+    }
+
+    loadAll();
+  </script>
+</body>
+</html>
